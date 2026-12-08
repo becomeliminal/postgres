@@ -55,15 +55,16 @@ def postgres(name:str, version:str, os=None, arch=None, hashes:list=[], visibili
     srcs = [extract]
     src_dir = '$SRC'
     if CONFIG.OS == 'darwin':
-        # Nothing from Homebrew: ICU is built here and linked in statically,
-        # so the binaries load only macOS's own libraries (psql's line editing
-        # is the system libedit).
+        # Nothing from Homebrew (psql's line editing is the system libedit).
         env_prefix = _DARWIN_ENV
-        if _builds_with_icu(version):
-            icu = _darwin_icu(f'_{name}_icu_{target}')
-            srcs = {'pg': [extract], 'icu': [icu]}
-            src_dir = '$SRCS_PG'
-            configure_flags = configure_flags + _darwin_icu_configure_args()
+    if _builds_with_icu(version):
+        # ICU is built here and linked in statically on every platform, so
+        # the binaries never load the host's ICU, whose major version each
+        # OS release moves.
+        icu = _icu(f'_{name}_icu_{target}')
+        srcs = {'pg': [extract], 'icu': [icu]}
+        src_dir = '$SRCS_PG'
+        configure_flags = configure_flags + _icu_configure_args()
 
     install_cmds = [
         f'mkdir -p {target}/psql',
@@ -186,12 +187,12 @@ def postgres_ai(name:str, version:str, pgvector_version:str="0.8.0", age_version
         "age": [age_download],
     }
     if CONFIG.OS == 'darwin':
-        # As postgres(): ICU built here and linked in statically, nothing from
-        # Homebrew.
+        # As postgres(): nothing from Homebrew.
         env_prefix = _DARWIN_ENV
-        if _builds_with_icu(version):
-            ai_srcs["icu"] = [_darwin_icu(f'_{name}_icu_{target}')]
-            configure_flags = configure_flags + _darwin_icu_configure_args()
+    if _builds_with_icu(version):
+        # As postgres(): ICU built here and linked in statically.
+        ai_srcs["icu"] = [_icu(f'_{name}_icu_{target}')]
+        configure_flags = configure_flags + _icu_configure_args()
 
     out_dir = f'ai-{target}'
     psql_dir = f'$HOME/{out_dir}/psql'
@@ -273,11 +274,12 @@ def postgres_ai(name:str, version:str, pgvector_version:str="0.8.0", age_version
 
 
 
-# ICU, which PostgreSQL 16+ builds with by default, for the macOS binaries.
-# Built from source as static libraries and linked into them, so they never
-# depend on a Homebrew keg: Homebrew moves `icu4c` to each new major version
-# and deprecates the old one, and a binary linked against
-# /opt/homebrew/opt/icu4c@<N> stops starting when that keg goes.
+# ICU, which PostgreSQL 16+ builds with by default. Built from source as
+# static libraries and linked into the binaries, so they never depend on the
+# host's ICU: Homebrew moves `icu4c` to each new major version and deprecates
+# the old one, and each Ubuntu release ships its own libicuNN (74 on 24.04,
+# 78 on 26.04), so a binary linked against either stops starting when the
+# host moves on.
 _ICU_VERSION = "78.3"
 _ICU_SHA256 = "3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0"
 
@@ -314,7 +316,7 @@ def _builds_with_icu(version:str):
     return int(version.split('.')[0]) >= 16
 
 
-def _darwin_icu(name:str):
+def _icu(name:str):
     # Not a tag: the rule's build directory is named after it, and ICU's
     # makefiles, like PostgreSQL's, cannot take the '#' a tag puts in it.
     prefix = name.lstrip('_') + f'-{_ICU_VERSION}'
@@ -335,7 +337,10 @@ def _darwin_icu(name:str):
             # Static libraries with the data compiled in, so nothing is
             # loaded from disk at run time; no plugin loading, tests, samples
             # or the libraries PostgreSQL does not use.
-            _DARWIN_ENV + f'./configure --prefix "$HOME/{prefix}" '
+            # -fPIC on Linux: the static archives are linked into
+            # postgres and its shared modules.
+            (_DARWIN_ENV if CONFIG.OS == 'darwin' else 'export CFLAGS="-O2 -fPIC" CXXFLAGS="-O2 -fPIC" && ') +
+            f'./configure --prefix "$HOME/{prefix}" '
                 '--enable-static --disable-shared --with-data-packaging=static --disable-dyload '
                 '--disable-tests --disable-samples --disable-extras --disable-icuio --disable-layoutex',
             'make -j"$(getconf _NPROCESSORS_ONLN)"',
@@ -346,17 +351,19 @@ def _darwin_icu(name:str):
     )
 
 
-def _darwin_icu_configure_args():
+def _icu_configure_args():
     # Set, configure takes these instead of asking pkg-config. ICU is C++, so
-    # the C++ runtime comes too: macOS's own libc++.
+    # the C++ runtime comes too: macOS's own libc++, or on Linux libstdc++,
+    # which every glibc system carries under one soname.
     icu = f'$HOME/$SRCS_ICU'
+    runtime = '-lc++' if CONFIG.OS == 'darwin' else '-lstdc++ -lm -ldl -lpthread'
     return [
         f'ICU_CFLAGS="-I{icu}/include"',
-        f'ICU_LIBS="-L{icu}/lib -licui18n -licuuc -licudata -lc++"',
+        f'ICU_LIBS="-L{icu}/lib -licui18n -licuuc -licudata {runtime}"',
     ]
 
 
-RELEASE_VERSION = "v0.0.7"
+RELEASE_VERSION = "v0.0.8"
 
 
 def _resolve_target():

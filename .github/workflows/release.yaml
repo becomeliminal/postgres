@@ -16,9 +16,10 @@
 # master (to publish it). Reused or built, every tarball is smoke-tested.
 #
 # Platforms:
-#   linux_x86_64  ubuntu-24.04  pinned: the binaries link the runner's libicu
-#                               (74) and glibc (2.38), so they run on Ubuntu
-#                               24.04 or newer; moving the runner moves that
+#   linux_x86_64  ubuntu-24.04  pinned: the binaries link the runner's glibc
+#                               (2.38), so they run on Ubuntu 24.04 or newer;
+#                               ICU is built from source and linked in
+#                               statically, so any ICU on the host is ignored
 #   darwin_arm64  macos-15      Apple Silicon; the binaries load only macOS's
 #                               own libraries (ICU is built from source and
 #                               linked in statically), never Homebrew's
@@ -109,7 +110,7 @@ jobs:
           key: psql-${{ matrix.runner }}-${{ matrix.version }}-${{ hashFiles(format('binaries/{0}/**', matrix.version), 'build_defs/**', 'plugins/**', '.plzconfig', 'pleasew', 'release/smoke_test.sh', '.github/workflows/release.yaml') }}
 
       # Also needed when nothing is built: the smoke test runs the binaries,
-      # and the Linux ones load the runner's libicu, libreadline and libuuid.
+      # and the Linux ones load the runner's libreadline and libuuid.
       - name: Install build dependencies (Linux)
         if: runner.os == 'Linux'
         run: |

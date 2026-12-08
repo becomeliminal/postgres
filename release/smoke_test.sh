@@ -39,6 +39,18 @@ if [[ "$(uname)" == "Darwin" ]]; then
     fi
 fi
 
+# Linux binaries must not load the host's ICU: each Ubuntu release ships a
+# different libicuNN, so a binary linked against one fails on the next.
+if [[ "$(uname)" == "Linux" ]]; then
+    ICU=$(find "$WORK/psql" -type f \( -perm -u+x -o -name '*.so' \) -print0 \
+        | xargs -0 ldd 2> /dev/null | grep -E 'libicu' || true)
+    if [[ -n "$ICU" ]]; then
+        echo "FAIL: $(basename "$TARBALL") loads the host's ICU:"
+        echo "$ICU"
+        exit 1
+    fi
+fi
+
 "$BIN/initdb" -D "$PGDATA" --no-locale --encoding=UTF8 > /dev/null
 PRELOAD="pg_stat_statements"
 if [[ "$VARIANT" == "ai" ]]; then
